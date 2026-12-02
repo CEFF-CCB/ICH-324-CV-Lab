@@ -1,0 +1,84 @@
+# Pipeline Azure DevOps Server — Deploy Azure Static Web App
+
+trigger: none
+pr: none
+
+resources:
+  pipelines:
+    - pipeline: release
+      # Remplacer par le nom exact du pipeline de release dans Azure DevOps Server
+      source: 'Release'
+      trigger:
+        branches:
+          include:
+            - develop
+            - main
+        tags:
+          - 'v*'
+
+parameters:
+  - name: environment
+    displayName: "Environnement cible (utilisé lors d'un lancement manuel)"
+    type: string
+    default: staging
+    values:
+      - staging
+      - production
+
+pool:
+  name: MonPool
+
+steps:
+  - checkout: none
+
+  - powershell: |
+      $releaseBranch = "$(resources.pipeline.release.sourceBranch)"
+      if ($env:BUILD_REASON -eq 'Manual') {
+        $targetEnv = '${{ parameters.environment }}'
+      } elseif ($releaseBranch -eq 'refs/heads/main' -or $releaseBranch -like 'refs/tags/v*') {
+        $targetEnv = 'production'
+      } else {
+        $targetEnv = 'staging'
+      }
+      Write-Host "Branche/tag de release : $releaseBranch"
+      Write-Host "Environnement cible : $targetEnv"
+      Write-Host "##vso[task.setvariable variable=TARGET_ENV]$targetEnv"
+    displayName: "Déterminer l'environnement cible"
+
+  - task: DownloadBuildArtifacts@1
+    displayName: "Télécharger l'artefact de release"
+    inputs:
+      buildType: 'specific'
+      project: '$(resources.pipeline.release.projectID)'
+      pipeline: '$(resources.pipeline.release.pipelineID)'
+      buildVersionToDownload: 'specific'
+      buildId: '$(resources.pipeline.release.runID)'
+      downloadType: 'specific'
+      itemPattern: '**/*.tar.gz'
+      downloadPath: '$(Pipeline.Workspace)/release-artifact'
+
+  - task: ExtractFiles@1
+    displayName: "Extraire l'archive de release"
+    inputs:
+      archiveFilePatterns: '$(Pipeline.Workspace)/release-artifact/**/*.tar.gz'
+      destinationFolder: '$(Pipeline.Workspace)/dist'
+      cleanDestinationFolder: true
+
+  - task: NodeTool@0
+    displayName: 'Installer Node.js 24'
+    inputs:
+      versionSpec: '24.x'
+
+  - powershell: |
+      if ([string]::IsNullOrWhiteSpace($env:SWA_DEPLOYMENT_TOKEN) -or $env:SWA_DEPLOYMENT_TOKEN -eq ('$' + '(SWA_DEPLOYMENT_TOKEN)')) {
+        Write-Host "##vso[task.logissue type=error]La variable secrète SWA_DEPLOYMENT_TOKEN n'est pas définie."
+        exit 1
+      }
+      Write-Host "Déploiement sur Azure Static Web Apps ($env:TARGET_ENV)"
+      & npx --yes @azure/static-web-apps-cli deploy "$(Pipeline.Workspace)/dist" `
+        --env "$env:TARGET_ENV" `
+        --deployment-token "$env:SWA_DEPLOYMENT_TOKEN"
+      exit $LASTEXITCODE
+    displayName: 'Déployer sur Azure Static Web Apps'
+    env:
+      SWA_DEPLOYMENT_TOKEN: $(SWA_DEPLOYMENT_TOKEN)

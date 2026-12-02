@@ -1,0 +1,58 @@
+# Pipeline Azure DevOps Server — Release
+
+trigger:
+  branches:
+    exclude:
+      - '*'
+  tags:
+    include:
+      - 'v*'
+
+pr: none
+
+pool:
+  name: MonPool
+
+steps:
+  - checkout: self
+    displayName: 'Récupérer le code source'
+
+  - task: NodeTool@0
+    displayName: 'Installer Node.js 22'
+    inputs:
+      versionSpec: '22.x'
+
+  - script: npm ci
+    displayName: 'Installer les dépendances'
+
+  - script: npm run test:ci
+    displayName: 'Exécuter les tests'
+
+  - task: PublishTestResults@2
+    displayName: 'Publier le rapport de tests JUnit'
+    condition: succeededOrFailed()
+    inputs:
+      testResultsFormat: 'JUnit'
+      testResultsFiles: 'reports/junit.xml'
+      testRunTitle: 'Tests unitaires Vitest'
+      failTaskOnFailedTests: false
+
+  - script: npm run build
+    displayName: "Construire l'application"
+
+  - task: ArchiveFiles@2
+    displayName: "Créer l'archive de release"
+    inputs:
+      rootFolderOrFile: '$(System.DefaultWorkingDirectory)/dist'
+      includeRootFolder: false
+      archiveType: 'tar'
+      tarCompression: 'gz'
+      archiveFile: '$(Build.ArtifactStagingDirectory)/cv-creator-$(Build.SourceBranchName).tar.gz'
+      replaceExistingArchive: true
+
+  - task: PublishBuildArtifacts@1
+    displayName: "Publier l'artefact de release"
+    inputs:
+      PathtoPublish: '$(Build.ArtifactStagingDirectory)'
+      ArtifactName: 'release-$(Build.SourceBranchName)'
+      publishLocation: 'Container'

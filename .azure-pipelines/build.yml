@@ -1,0 +1,66 @@
+# Pipeline Azure DevOps Server — Build & Tests
+
+trigger:
+  branches:
+    include:
+      - main
+      - develop
+
+# Note : avec Azure Repos Git, la validation sur Pull Request se configure
+# dans les politiques de branche (Branch Policies -> Build Validation).
+pr:
+  branches:
+    include:
+      - main
+      - develop
+
+pool:
+  name: MonPool
+
+steps:
+  - checkout: self
+    fetchDepth: 0
+    displayName: 'Récupérer le code source (historique complet)'
+
+  - task: NodeTool@0
+    displayName: 'Installer Node.js 22'
+    inputs:
+      versionSpec: '22.x'
+
+  - script: npm ci
+    displayName: 'Installer les dépendances'
+
+  - script: npm run test:ci
+    displayName: 'Exécuter les tests unitaires et la couverture'
+
+  - task: PublishTestResults@2
+    displayName: 'Publier le rapport de tests JUnit'
+    condition: succeededOrFailed()
+    inputs:
+      testResultsFormat: 'JUnit'
+      testResultsFiles: 'reports/junit.xml'
+      testRunTitle: 'Tests unitaires Vitest'
+      failTaskOnFailedTests: false
+
+  - task: PublishCodeCoverageResults@1
+    displayName: 'Publier le rapport de couverture de code'
+    condition: succeededOrFailed()
+    inputs:
+      codeCoverageTool: 'Cobertura'
+      summaryFileLocation: '$(System.DefaultWorkingDirectory)/coverage/cobertura-coverage.xml'
+      reportDirectory: '$(System.DefaultWorkingDirectory)/coverage'
+      pathToSources: '$(System.DefaultWorkingDirectory)/src'
+
+  - script: npm run build
+    displayName: "Construire l'application"
+
+  - powershell: |
+      if ([string]::IsNullOrWhiteSpace($env:SONAR_TOKEN) -or $env:SONAR_TOKEN -eq ('$' + '(SONAR_TOKEN)')) {
+        Write-Host "Variable secrète SONAR_TOKEN non définie : analyse SonarCloud ignorée."
+        exit 0
+      }
+      & npx --yes @sonar/scan "-Dsonar.host.url=https://sonarcloud.io"
+      exit $LASTEXITCODE
+    displayName: 'Analyse SonarCloud'
+    env:
+      SONAR_TOKEN: $(SONAR_TOKEN)
